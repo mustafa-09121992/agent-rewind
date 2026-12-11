@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>agent-rewind — Deterministic Time-Travel Debugger</title>
+<style>
+  :root {
+    --bg: #0b0e16; --surface: #121726; --surface-2: #1b2236; --border: #26314a;
+    --text: #e6edf3; --muted: #8b9bb4; --accent: #818cf8; --cyan: #38bdf8;
+    --green: #3fb950; --amber: #e3b341; --red: #f85149;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--sans); background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 13px 20px; background: var(--surface); border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .logo {
+    width: 32px; height: 32px; border-radius: 8px;
+    background: linear-gradient(135deg, #6366f1, #ec4899);
+    display: grid; place-items: center; font-weight: 800; font-size: 13px; color: #fff; font-family: var(--mono);
+  }
+  .brand h1 { font-size: 16px; font-weight: 700; }
+  .brand p { font-size: 12px; color: var(--muted); }
+  .pill {
+    font-size: 11px; font-family: var(--mono); padding: 4px 10px; border-radius: 999px;
+    background: rgba(129,140,248,0.14); color: var(--accent); border: 1px solid rgba(129,140,248,0.35);
+  }
+  .layout { display: grid; grid-template-columns: 260px 300px 1fr; flex: 1; min-height: 0; }
+  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+  .col { border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; }
+  .col:last-child { border-right: none; }
+  .col-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; margin-bottom: 10px; }
+  .item {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px; margin-bottom: 8px; cursor: pointer; transition: border-color 0.15s;
+  }
+  .item:hover, .item.active { border-color: var(--accent); }
+  .item.active { background: rgba(129,140,248,0.1); }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .mono { font-family: var(--mono); }
+  .badge {
+    font-family: var(--mono); font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px; text-transform: uppercase;
+  }
+  .badge.success, .badge.ok { background: rgba(63,185,80,0.16); color: var(--green); }
+  .badge.failed, .badge.error { background: rgba(248,81,73,0.16); color: var(--red); }
+  .badge.replayed { background: rgba(56,189,248,0.16); color: var(--cyan); }
+  .badge.overridden { background: rgba(227,179,65,0.2); color: var(--amber); }
+  .badge.kind { background: var(--surface-2); color: var(--muted); }
+  .panel-box {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
+    padding: 12px; margin-bottom: 12px;
+  }
+  .panel-box h3 { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px; }
+  pre {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 10px;
+    font-family: var(--mono); font-size: 12px; color: #d6e2f0; overflow-x: auto; line-height: 1.5;
+  }
+  textarea {
+    width: 100%; min-height: 92px; background: var(--bg); border: 1px solid var(--border);
+    color: var(--text); border-radius: 7px; padding: 9px; font-family: var(--mono); font-size: 12px; outline: none;
+  }
+  textarea:focus { border-color: var(--accent); }
+  .btn {
+    background: #4f46e5; border: 1px solid #6366f1; color: #fff;
+    padding: 8px 14px; border-radius: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn:hover { background: #4338ca; }
+  .meta-line { font-size: 11px; color: var(--muted); font-family: var(--mono); margin-top: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">AR</div>
+    <div>
+      <h1>agent-rewind</h1>
+      <p>Deterministic Time-Travel Debugger &amp; Fork-and-Replay Inspector (SQLite WAL)</p>
+    </div>
+  </div>
+  <span class="pill" id="modePill">Offline Interactive Trace</span>
+</header>
+
+<div class="layout">
+  <section class="col">
+    <div class="col-title">Runs &amp; Fork Tree</div>
+    <div id="runsList"></div>
+  </section>
+
+  <section class="col">
+    <div class="col-title">Execution Timeline</div>
+    <div id="stepsList"></div>
+  </section>
+
+  <section class="col">
+    <div class="col-title">Step Inspector &amp; Time-Travel Fork</div>
+    <div class="panel-box">
+      <div class="row" style="margin-bottom:8px;">
+        <strong id="stepHeader" class="mono" style="font-size:14px;">Select a step</strong>
+        <span id="stepMeta" class="meta-line" style="margin:0;"></span>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div>
+          <h3>Input Payload</h3>
+          <pre id="stepInput">{}</pre>
+        </div>
+        <div>
+          <h3>Output Payload</h3>
+          <pre id="stepOutput">{}</pre>
+        </div>
+      </div>
+      <div style="margin-top:10px;">
+        <h3>Agent State Snapshot (After Step)</h3>
+        <pre id="stepState">{}</pre>
+      </div>
+    </div>
+
+    <div class="panel-box">
+      <h3>Rewind &amp; Fork From Selected Step (0 Redundant Prior LLM Calls)</h3>
+      <p style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+        Edit the mocked JSON output for this step and click <strong>Fork &amp; Replay</strong>. Prior steps replay deterministically from SQLite in O(1).
+      </p>
+      <textarea id="mockEditor"></textarea>
+      <div class="row" style="margin-top:10px;">
+        <span id="forkStatus" class="meta-line" style="margin:0;"></span>
+        <button class="btn" onclick="forkFromSelected()">&#9194; Fork &amp; Replay From Step</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+const DEMO_DATA = {
+  runs: [
+    { run_id: "fork-7a21c", workflow_name: "release-agent", trace_id: "9b2f10a4e8c74122", parent_run_id: "orig-4e19b", fork_step: 4, status: "success", step_count: 6 },
+    { run_id: "orig-4e19b", workflow_name: "release-agent", trace_id: "9b2f10a4e8c74122", parent_run_id: null, fork_step: null, status: "failed", step_count: 4 }
+  ],
+  stepsByRun: {
+    "orig-4e19b": [
+      { seq: 1, span_id: "a10f92c188b102", kind: "llm", name: "planner_llm", status: "ok", replayed: false, overridden: false, duration_ms: 412, input_hash: "8c41ab22", input: { prompt: "Draft release checklist for payment-service v2.4.0" }, output: { steps: ["run_tests","check_migrations","deploy_canary"], risk: "medium" }, state_after: {} },
+      { seq: 2, span_id: "b21c44d299a304", kind: "state", name: "store_plan", status: "ok", replayed: false, overridden: false, duration_ms: 1, input_hash: "19de02f1", input: { service: "payment-service", version: "2.4.0" }, output: { service: "payment-service", version: "2.4.0" }, state_after: { service: "payment-service", version: "2.4.0" } },
+      { seq: 3, span_id: "c34a78e311f506", kind: "tool", name: "pytest_runner", status: "ok", replayed: false, overridden: false, duration_ms: 680, input_hash: "77ba31e0", input: { suite: "unit+integration" }, output: { passed: 142, failed: 0, coverage: 91.4 }, state_after: { service: "payment-service", version: "2.4.0" } },
+      { seq: 4, span_id: "d45e90f422c708", kind: "tool", name: "schema_diff_tool", status: "error", replayed: false, overridden: false, duration_ms: 195, input_hash: "55fa19c4", input: { env: "staging", version: "2.4.0" }, output: { compatible: false, breaking_column: "invoices.tax_rate_cents" }, state_after: { service: "payment-service", version: "2.4.0" } }
+    ],
+    "fork-7a21c": [
+      { seq: 1, span_id: "e56b11a533d910", kind: "llm", name: "planner_llm", status: "ok", replayed: true, overridden: false, duration_ms: 0, input_hash: "8c41ab22", input: { prompt: "Draft release checklist for payment-service v2.4.0" }, output: { steps: ["run_tests","check_migrations","deploy_canary"], risk: "medium" }, state_after: {} },
+      { seq: 2, span_id: "f67c22b644e112", kind: "state", name: "store_plan", status: "ok", replayed: true, overridden: false, duration_ms: 0, input_hash: "19de02f1", input: { service: "payment-service", version: "2.4.0" }, output: { service: "payment-service", version: "2.4.0" }, state_after: { service: "payment-service", version: "2.4.0" } },
+      { seq: 3, span_id: "178d33c755f214", kind: "tool", name: "pytest_runner", status: "ok", replayed: true, overridden: false, duration_ms: 0, input_hash: "77ba31e0", input: { suite: "unit+integration" }, output: { passed: 142, failed: 0, coverage: 91.4 }, state_after: { service: "payment-service", version: "2.4.0" } },
+      { seq: 4, span_id: "289e44d866a316", kind: "tool", name: "schema_diff_tool", status: "ok", replayed: false, overridden: true, duration_ms: 0, input_hash: "55fa19c4", input: { env: "staging", version: "2.4.0" }, output: { compatible: true, breaking_column: null, note: "Mocked safe migration" }, state_after: { service: "payment-service", version: "2.4.0" } },
+      { seq: 5, span_id: "390f55e977b418", kind: "tool", name: "deploy_canary", status: "ok", replayed: false, overridden: false, duration_ms: 210, input_hash: "91cd44a2", input: { service: "payment-service", traffic_pct: 10 }, output: { deployment_id: "dep-8841", status: "healthy", p99_ms: 41 }, state_after: { service: "payment-service", version: "2.4.0" } },
+      { seq: 6, span_id: "401a66f088c520", kind: "llm", name: "release_summarizer_llm", status: "ok", replayed: false, overridden: false, duration_ms: 340, input_hash: "33ef88b1", input: { prompt: "Summarize deployment dep-8841 with 142 tests passed" }, output: "Released payment-service v2.4.0 (dep-8841, p99=41ms).", state_after: { service: "payment-service", version: "2.4.0" } }
+    ]
+  }
+};
+
+let runs = [], steps = [], activeRunId = null, activeSeq = null, backendOnline = false;
+const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+
+function renderRuns() {
+  document.getElementById("runsList").innerHTML = runs.map(r => `
+    <div class="item ${r.run_id === activeRunId ? "active" : ""}" onclick="selectRun('${esc(r.run_id)}')">
+      <div class="row">
+        <strong class="mono" style="font-size:12.5px;">${esc(r.run_id)}</strong>
+        <span class="badge ${r.status}">${r.status}</span>
+      </div>
+      <div class="meta-line">${esc(r.workflow_name)} · ${r.step_count} steps</div>
+      ${r.parent_run_id ? `<div class="meta-line" style="color:var(--cyan);">↳ fork of ${esc(r.parent_run_id)} @ step #${r.fork_step}</div>` : ""}
+    </div>
+  `).join("");
+}
+
+function renderSteps() {
+  document.getElementById("stepsList").innerHTML = steps.map(s => `
+    <div class="item ${s.seq === activeSeq ? "active" : ""}" onclick="selectStep(${s.seq})">
+      <div class="row">
+        <span class="mono" style="font-size:12.5px;font-weight:700;">#${s.seq} ${esc(s.name)}</span>
+        <span class="badge kind">${esc(s.kind)}</span>
+      </div>
+      <div class="row" style="margin-top:6px;">
+        <div style="display:flex;gap:4px;">
+          <span class="badge ${s.status}">${s.status}</span>
+          ${s.replayed ? `<span class="badge replayed">replayed</span>` : ""}
+          ${s.overridden ? `<span class="badge overridden">mocked</span>` : ""}
+        </div>
+        <span class="mono" style="font-size:11px;color:var(--muted);">${s.duration_ms}ms</span>
+      </div>
+    </div>
+  `).join("");
+}
+
+function selectStep(seq) {
+  activeSeq = seq;
+  const s = steps.find(x => x.seq === seq);
+  if (!s) return;
+  document.getElementById("stepHeader").textContent = `#${s.seq} [${s.kind.toUpperCase()}] ${s.name}`;
+  document.getElementById("stepMeta").textContent = `span=${s.span_id} · hash=${s.input_hash}`;
+  document.getElementById("stepInput").textContent = JSON.stringify(s.input, null, 2);
+  document.getElementById("stepOutput").textContent = JSON.stringify(s.output, null, 2);
+  document.getElementById("stepState").textContent = JSON.stringify(s.state_after, null, 2);
+  document.getElementById("mockEditor").value = JSON.stringify(
+    s.seq === 4 && s.status === "error" ? { compatible: true, breaking_column: null, note: "Mocked safe migration" } : s.output,
+    null,
+    2
+  );
+  renderSteps();
+}
+
+async function selectRun(runId) {
+  activeRunId = runId;
+  if (backendOnline) {
+    const res = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
+    const data = await res.json();
+    steps = data.steps || [];
+  } else {
+    steps = DEMO_DATA.stepsByRun[runId] || [];
+  }
+  renderRuns();
+  if (steps.length) selectStep(steps[steps.length - 1].seq);
+}
+
+async function forkFromSelected() {
+  if (!activeRunId || !activeSeq) return;
+  let mockVal;
+  try {
+    mockVal = JSON.parse(document.getElementById("mockEditor").value);
+  } catch (e) {
+    document.getElementById("forkStatus").textContent = "Invalid JSON in mock editor";
+    return;
+  }
+
+  if (backendOnline) {
+    const res = await fetch("/api/fork", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ parent_run_id: activeRunId, fork_step: activeSeq, mock_output: mockVal })
+    });
+    const data = await res.json();
+    const listRes = await fetch("/api/runs");
+    runs = (await listRes.json()).runs;
+    document.getElementById("forkStatus").textContent = `Created fork ${data.run.run_id} (${data.run.status})`;
+    selectRun(data.run.run_id);
+  } else {
+    const newId = "fork-" + Math.random().toString(16).slice(2, 7);
+    const parentSteps = DEMO_DATA.stepsByRun[activeRunId] || [];
+    const newSteps = parentSteps.slice(0, activeSeq - 1).map(s => ({ ...s, replayed: true, duration_ms: 0 }));
+    const target = parentSteps[activeSeq - 1];
+    newSteps.push({ ...target, output: mockVal, status: "ok", replayed: false, overridden: true, duration_ms: 0 });
+    if (activeSeq === 4 && mockVal && mockVal.compatible) {
+      newSteps.push(DEMO_DATA.stepsByRun["fork-7a21c"][4], DEMO_DATA.stepsByRun["fork-7a21c"][5]);
+    }
+    DEMO_DATA.stepsByRun[newId] = newSteps;
+    runs.unshift({
+      run_id: newId, workflow_name: "release-agent", trace_id: "9b2f10a4e8c74122",
+      parent_run_id: activeRunId, fork_step: activeSeq, status: "success", step_count: newSteps.length
+    });
+    document.getElementById("forkStatus").textContent = `Forked ${newId} (replayed ${activeSeq - 1} steps in 0ms)`;
+    selectRun(newId);
+  }
+}
+
+async function init() {
+  try {
+    const res = await fetch("/api/runs");
+    if (res.ok) {
+      runs = (await res.json()).runs || [];
+      backendOnline = true;
+      document.getElementById("modePill").textContent = "Connected to SQLite WAL";
+    }
+  } catch {}
+  if (!backendOnline) runs = DEMO_DATA.runs;
+  if (runs.length) selectRun(runs[0].run_id);
+}
+init();
+</script>
+</body>
+</html>
