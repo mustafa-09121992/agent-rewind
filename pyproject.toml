@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-rewind"
-version = "0.1.0"
+version = "0.2.0"
 description = "Deterministic time-travel debugger for agentic AI workflows — SQLite WAL event store, step rewinding, tool-output mocking, and fork-and-replay inspector."
 readme = "README.md"
 license = {text = "MIT"}

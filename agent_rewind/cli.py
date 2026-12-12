@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .demo import release_agent_workflow, seed_demo_runs
 from .engine import RewindEngine
+from .otel import export_run_otlp
 from .server import create_server
 from .store import RewindStore
 
@@ -95,6 +96,18 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export_otel(args: argparse.Namespace) -> int:
+    store = RewindStore(args.db)
+    payload = export_run_otlp(store, args.run_id, service_name=args.service_name)
+    text = json.dumps(payload, indent=2)
+    if args.out:
+        Path(args.out).write_text(text + "\n", encoding="utf-8")
+        print(f"Exported OTLP trace for run '{args.run_id}' -> {args.out}")
+    else:
+        print(text)
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     store = RewindStore(args.db)
     if not store.list_runs():
@@ -139,6 +152,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench = sub.add_parser("bench", help="Benchmark SQLite WAL recording & deterministic replay throughput")
     p_bench.add_argument("--steps", type=int, default=500)
     p_bench.set_defaults(func=cmd_bench)
+
+    p_otel = sub.add_parser("export-otel", help="Export a run as an OpenTelemetry OTLP/JSON trace")
+    p_otel.add_argument("run_id")
+    p_otel.add_argument("--out", default="", help="Optional output file path (prints JSON to stdout if omitted)")
+    p_otel.add_argument("--service-name", default="agent-rewind")
+    p_otel.set_defaults(func=cmd_export_otel)
 
     p_serve = sub.add_parser("serve", help="Launch the Time-Travel Web Inspector")
     p_serve.add_argument("--host", default="127.0.0.1")
