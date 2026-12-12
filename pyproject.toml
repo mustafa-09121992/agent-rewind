@@ -24,6 +24,12 @@ classifiers = [
     "Topic :: Software Development :: Debuggers",
 ]
 
+[project.urls]
+Homepage = "https://github.com/mustafa-09121992/agent-rewind"
+Repository = "https://github.com/mustafa-09121992/agent-rewind"
+Issues = "https://github.com/mustafa-09121992/agent-rewind/issues"
+Changelog = "https://github.com/mustafa-09121992/agent-rewind/blob/main/CHANGELOG.md"
+
 [project.scripts]
 agent-rewind = "agent_rewind.cli:main"
 
