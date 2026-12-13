@@ -24,5 +24,8 @@ jobs:
       - name: Run unit & integration tests
         run: python -m unittest discover -s tests -v
 
+      - name: Run Sentry Agent Tracing Challenge demo tests
+        run: python -m unittest discover -s examples/sentry_agent_challenge -v
+
       - name: Run recorder throughput benchmark
         run: python -m agent_rewind bench --steps 500

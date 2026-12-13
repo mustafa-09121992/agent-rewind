@@ -61,7 +61,6 @@ class AgentSentryTracer:
                 dsn=self.dsn,
                 environment=self.environment,
                 traces_sample_rate=1.0,
-                send_default_pii=False,
             )
             self.live_sentry = True
 
@@ -113,26 +112,48 @@ class AgentSentryTracer:
         t0 = time.perf_counter()
 
         if self.live_sentry and sentry_sdk is not None:
-            cm = (
-                sentry_sdk.start_transaction(op=op, name=description)
-                if op == "gen_ai.invoke_agent"
-                else sentry_sdk.start_span(op=op, description=description)
-            )
+            is_root = op == "gen_ai.invoke_agent"
+            if is_root and hasattr(sentry_sdk, "new_trace"):
+                sentry_sdk.new_trace()
+
+            start_tx = getattr(sentry_sdk, "start_transaction", None)
+            is_v3 = start_tx is None
+            if is_v3:
+                cm = sentry_sdk.start_span(name=description, attributes={"sentry.op": op, **attrs})
+            elif is_root:
+                cm = start_tx(op=op, name=description)
+            else:
+                cm = sentry_sdk.start_span(op=op, description=description)
+
             with cm as s_span:
-                for k, v in attrs.items():
-                    s_span.set_data(k, v)
+                if is_root and hasattr(s_span, "trace_id") and s_span.trace_id:
+                    rec.data["sentry.trace_id"] = str(s_span.trace_id)
+                if not is_v3:
+                    for k, v in attrs.items():
+                        s_span.set_data(k, v)
                 try:
                     yield rec
                 except Exception as exc:
-                    rec.status = "internal_error"
+                    rec.status = "error"
                     rec.data["error.message"] = str(exc)
-                    s_span.set_status("internal_error")
+                    if is_v3:
+                        s_span.status = "error"
+                    else:
+                        s_span.set_status("internal_error")
                     sentry_sdk.capture_exception(exc)
                     raise
                 finally:
                     rec.duration_ms = (time.perf_counter() - t0) * 1000.0
-                    for k, v in rec.data.items():
-                        s_span.set_data(k, v)
+                    if rec.status != "ok":
+                        if is_v3:
+                            s_span.status = "error"
+                        else:
+                            s_span.set_status(rec.status)
+                    if is_v3:
+                        s_span.set_attributes(rec.data)
+                    else:
+                        for k, v in rec.data.items():
+                            s_span.set_data(k, v)
                     self.spans.append(rec)
         else:
             try:
@@ -166,4 +187,9 @@ class AgentSentryTracer:
             "total_tokens": in_tok + out_tok,
             "estimated_cost_usd": round(est_cost_usd, 6),
             "live_sentry_exported": self.live_sentry,
+            "sentry_trace_ids": [
+                s.data["sentry.trace_id"]
+                for s in self.spans
+                if s.op == "gen_ai.invoke_agent" and "sentry.trace_id" in s.data
+            ],
         }
