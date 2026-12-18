@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>agent-rewind × Sentry Agent Tracing — Interactive Trace Replay Demo</title>
+<style>
+  :root {
+    --bg: #0f0c17;
+    --panel: #181326;
+    --panel-2: #211a33;
+    --border: #2f2647;
+    --text: #f3effb;
+    --muted: #a699c2;
+    --accent: #7c5cff;
+    --accent-2: #a98bff;
+    --red: #ff5d73;
+    --red-bg: rgba(255, 93, 115, 0.14);
+    --green: #3ddc97;
+    --green-bg: rgba(61, 220, 151, 0.14);
+    --amber: #ffb84d;
+    --amber-bg: rgba(255, 184, 77, 0.14);
+    --blue: #58b4ff;
+    --blue-bg: rgba(88, 180, 255, 0.14);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 15% -10%, rgba(124,92,255,0.18), transparent 60%), var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.5;
+  }
+  a { color: var(--accent-2); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 20px 60px; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+    gap: 16px; padding-bottom: 20px; border-bottom: 1px solid var(--border);
+  }
+  .badge-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  .pill {
+    font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--accent-2);
+  }
+  .pill.green { color: var(--green); border-color: rgba(61,220,151,0.35); background: var(--green-bg); }
+  .pill.red { color: var(--red); border-color: rgba(255,93,115,0.35); background: var(--red-bg); }
+  h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: -0.02em; }
+  .subtitle { margin: 0; color: var(--muted); font-size: 14px; max-width: 720px; }
+  .links { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .btn {
+    cursor: pointer; border: 1px solid var(--border); background: var(--panel-2);
+    color: var(--text); padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600;
+    transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { border-color: var(--accent); background: #2a2142; text-decoration: none; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: #6b49f5; }
+  .btn.success { background: rgba(61,220,151,0.18); border-color: var(--green); color: var(--green); }
+  .btn.success:hover { background: rgba(61,220,151,0.28); }
+  .btn.active { border-color: var(--accent-2); background: rgba(124,92,255,0.25); color: #fff; }
+
+  .kpis {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 12px; margin: 20px 0;
+  }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+  }
+  .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi-val { font-size: 22px; font-weight: 700; margin-top: 4px; font-family: var(--mono); }
+  .kpi-delta { font-size: 12px; margin-top: 2px; font-weight: 600; }
+  .kpi-delta.good { color: var(--green); }
+  .kpi-delta.bad { color: var(--red); }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 12px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px 16px; margin-bottom: 16px;
+  }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+  .replay-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  input[type="range"] { accent-color: var(--accent); width: 160px; cursor: pointer; }
+
+  .grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .card-hd {
+    padding: 12px 16px; background: var(--panel-2); border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 600;
+  }
+  .card-bd { padding: 14px 16px; }
+
+  .span-row {
+    display: grid; grid-template-columns: 28px 180px 1fr 78px; gap: 10px; align-items: center;
+    padding: 8px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent;
+    font-size: 12.5px; transition: background 0.12s;
+  }
+  .span-row:hover { background: rgba(124,92,255,0.09); }
+  .span-row.selected { background: rgba(124,92,255,0.18); border-color: var(--accent); }
+  .span-row.future { opacity: 0.28; }
+  .step-num {
+    width: 22px; height: 22px; border-radius: 6px; display: inline-flex;
+    align-items: center; justify-content: center; font-family: var(--mono); font-size: 11px;
+    background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
+  }
+  .span-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .op-tag {
+    font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 4px;
+    margin-right: 6px; font-weight: 600;
+  }
+  .op-agent { background: rgba(124,92,255,0.22); color: var(--accent-2); }
+  .op-chat { background: var(--blue-bg); color: var(--blue); }
+  .op-tool-ok { background: var(--green-bg); color: var(--green); }
+  .op-tool-err { background: var(--red-bg); color: var(--red); }
+
+  .bar-track {
+    height: 16px; background: #120e1c; border-radius: 4px; position: relative; overflow: hidden;
+    border: 1px solid #261e3b;
+  }
+  .bar-fill {
+    position: absolute; top: 2px; bottom: 2px; border-radius: 3px; min-width: 6px;
+  }
+  .bar-fill.agent { background: var(--accent); }
+  .bar-fill.chat { background: var(--blue); }
+  .bar-fill.tool-ok { background: var(--green); }
+  .bar-fill.tool-err { background: var(--red); }
+  .dur { text-align: right; font-family: var(--mono); color: var(--muted); font-size: 11.5px; }
+
+  .attr-table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-bottom: 12px; }
+  .attr-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .attr-table td:first-child { color: var(--muted); font-family: var(--mono); width: 42%; font-size: 11.5px; }
+  .attr-table td:last-child { font-family: var(--mono); word-break: break-word; }
+
+  pre {
+    margin: 8px 0 0; background: #100c19; border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px; overflow-x: auto; font-family: var(--mono); font-size: 12px; line-height: 1.5;
+  }
+  .diff-del { color: #ff8b9b; background: rgba(255,93,115,0.12); display: block; padding: 0 4px; }
+  .diff-add { color: #7ef2be; background: rgba(61,220,151,0.12); display: block; padding: 0 4px; }
+
+  .token-chart { display: flex; align-items: flex-end; gap: 10px; height: 110px; padding: 10px 4px 0; }
+  .t-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+  .t-bar { width: 100%; max-width: 48px; border-radius: 6px 6px 0 0; transition: height 0.3s ease; }
+  .t-val { font-family: var(--mono); font-size: 11px; color: var(--text); }
+  .t-lbl { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+
+  .compare-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  .compare-table th, .compare-table td {
+    padding: 9px 12px; border-bottom: 1px solid var(--border); text-align: left;
+  }
+  .compare-table th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .compare-table td.mono { font-family: var(--mono); }
+  .fork-banner {
+    margin-top: 14px; padding: 12px 14px; border-radius: 10px;
+    border: 1px dashed var(--green); background: var(--green-bg);
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    font-size: 13px;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="badge-row">
+        <span class="pill">Sentry Agent Tracing Challenge</span>
+        <span class="pill green">gen_ai.conversation.id: conv-billing-0042</span>
+        <span class="pill">agent-rewind v0.2.0</span>
+      </div>
+      <h1>Catching an 81.3% Token-Burning Tool Loop</h1>
+      <p class="subtitle">
+        Interactive time-travel trace replay of the <strong>Billing Triage Agent</strong> instrumented with
+        <code>sentry-sdk</code> AI Agent semantic spans (<code>gen_ai.invoke_agent</code>, <code>gen_ai.chat</code>,
+        <code>gen_ai.execute_tool</code>) and <code>agent-rewind</code> SQLite WAL checkpoints.
+      </p>
+    </div>
+    <div class="links">
+      <a class="btn" href="https://github.com/mustafa-09121992/agent-rewind/tree/main/examples/sentry_agent_challenge" target="_blank" rel="noopener">GitHub Repo</a>
+      <a class="btn" href="https://dev.to/mustafa09121992/catching-an-81-token-burning-tool-loop-with-sentry-agent-tracing-agent-rewind-18j3" target="_blank" rel="noopener">DEV.to Submission</a>
+    </div>
+  </header>
+
+  <section class="kpis" id="kpiRow"></section>
+
+  <div class="toolbar">
+    <div class="seg">
+      <button class="btn active" id="btnBuggy" onclick="setMode('buggy')">Buggy Run (5,235 tok)</button>
+      <button class="btn" id="btnFixed" onclick="setMode('fixed')">Fixed Run (980 tok)</button>
+      <button class="btn" id="btnCompare" onclick="setMode('compare')">Before vs. After Diff</button>
+    </div>
+    <div class="replay-bar" id="replayControls">
+      <button class="btn primary" id="btnPlay" onclick="togglePlay()">&#9654; Replay</button>
+      <button class="btn" onclick="stepBy(-1)">&#8592; Step</button>
+      <input type="range" id="scrubber" min="1" max="10" value="10" oninput="setStep(Number(this.value))" />
+      <button class="btn" onclick="stepBy(1)">Step &#8594;</button>
+      <span id="stepLabel" style="font-family:var(--mono);font-size:12px;color:var(--muted);">Step 10 / 10</span>
+    </div>
+  </div>
+
+  <div id="traceView" class="grid">
+    <div class="card">
+      <div class="card-hd">
+        <span id="waterfallTitle">Sentry Agent Activity Waterfall</span>
+        <span id="traceIdBadge" style="font-family:var(--mono);font-size:11.5px;color:var(--muted);"></span>
+      </div>
+      <div class="card-bd">
+        <div id="waterfall"></div>
+        <div id="forkBanner" class="fork-banner">
+          <div>
+            <strong>Time-Travel Fix:</strong> Rewind to Checkpoint #2 (<code>extract_ticket_entities</code>) and apply deterministic <code>lookup_invoice_fixed()</code> normalization.
+          </div>
+          <button class="btn success" onclick="forkAndFix()">&#8634; Rewind &amp; Apply Fix</button>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:16px;">
+      <div class="card">
+        <div class="card-hd">
+          <span>Span &amp; Checkpoint Inspector</span>
+          <span id="spanStatusPill" class="pill"></span>
+        </div>
+        <div class="card-bd" id="inspector"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd">
+          <span>LLM Token Escalation per Call</span>
+          <span id="tokenTotalLabel" style="font-family:var(--mono);font-size:12px;color:var(--muted);"></span>
+        </div>
+        <div class="card-bd">
+          <div class="token-chart" id="tokenChart"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="compareView" class="hidden" style="display:flex;flex-direction:column;gap:16px;">
+    <div class="card">
+      <div class="card-hd">
+        <span>Measured Sentry Before vs. After Comparison</span>
+        <span class="pill green">-81.3% Tokens &middot; -70.7% Latency</span>
+      </div>
+      <div class="card-bd">
+        <table class="compare-table">
+          <thead>
+            <tr><th>Metric</th><th>Before (--mode buggy)</th><th>After (--mode fixed)</th><th>Improvement</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Sentry Trace ID</td><td class="mono">8c89fa437a86423ea585edd0986c469f</td><td class="mono">26ddc2ed44954c158cb5ae3d7e254f75</td><td class="mono">Same conversation</td></tr>
+            <tr><td>Agent Outcome</td><td style="color:var(--red);font-weight:600;">failed (1 Sentry Issue: RuntimeError)</td><td style="color:var(--green);font-weight:600;">success (0 Sentry Issues)</td><td style="color:var(--green);font-weight:600;">Fixed</td></tr>
+            <tr><td>Root Duration</td><td class="mono">286.27 ms</td><td class="mono" style="color:var(--green);">83.76 ms</td><td class="mono" style="color:var(--green);">-70.7% latency</td></tr>
+            <tr><td>Total Spans</td><td class="mono">10</td><td class="mono" style="color:var(--green);">4</td><td class="mono" style="color:var(--green);">-60.0% spans</td></tr>
+            <tr><td>LLM Calls (gen_ai.chat)</td><td class="mono">5 (4 retry overhead)</td><td class="mono" style="color:var(--green);">2</td><td class="mono" style="color:var(--green);">-60.0% calls</td></tr>
+            <tr><td>Failed Tool Calls</td><td class="mono" style="color:var(--red);">4</td><td class="mono" style="color:var(--green);">0</td><td class="mono" style="color:var(--green);">100% eliminated</td></tr>
+            <tr><td><strong>Total Tokens</strong></td><td class="mono"><strong>5,235</strong> (4,700 in / 535 out)</td><td class="mono" style="color:var(--green);"><strong>980</strong> (800 in / 180 out)</td><td class="mono" style="color:var(--green);"><strong>-81.3% (4,255 saved)</strong></td></tr>
+            <tr><td>Estimated Cost (gpt-4o-mini)</td><td class="mono">$0.001026</td><td class="mono" style="color:var(--green);">$0.000237</td><td class="mono" style="color:var(--green);">-76.9% cost</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-hd">
+        <span>Root-Cause Patch (examples/sentry_agent_challenge/agent_demo.py)</span>
+        <span class="pill">Deterministic Tool-Contract Normalization</span>
+      </div>
+      <div class="card-bd">
+        <pre><code>def lookup_invoice(invoice_id: Any) -> dict[str, Any]:
+<span class="diff-del">-    if not isinstance(invoice_id, int):</span>
+<span class="diff-del">-        return {"ok": False, "error": f"invalid invoice_id={invoice_id!r}; expected integer"}</span>
+<span class="diff-add">+    if isinstance(invoice_id, str):</span>
+<span class="diff-add">+        digits = re.findall(r"\d+", invoice_id)</span>
+<span class="diff-add">+        if digits:</span>
+<span class="diff-add">+            invoice_id = int(digits[-1])</span>
+<span class="diff-add">+    if not isinstance(invoice_id, int):</span>
+<span class="diff-add">+        raise ValueError(f"Unparseable invoice_id: {invoice_id!r}")</span>
+     row = INVOICE_DB.get(invoice_id)
+     return {"ok": True, "invoice": row}</code></pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const TRACES = {
+  buggy: {
+    traceId: "8c89fa437a86423ea585edd0986c469f",
+    totalMs: 286.27,
+    status: "failed",
+    issues: 1,
+    failedTools: 4,
+    totalTokens: 5235,
+    cost: "$0.001026",
+    spans: [
+      { id: 1, op: "gen_ai.invoke_agent", kind: "agent", name: "billing-triage-agent", startMs: 0, durMs: 286.27, status: "internal_error", tokens: 0,
+        attrs: { "gen_ai.agent.name": "billing-triage-agent", "gen_ai.conversation.id": "conv-billing-0042", "agent.mode": "buggy", "error": "RuntimeError: Agent aborted after 4 failed lookup_invoice tool calls" },
+        payload: { ticket: "Double charge on INV-2026-0042", outcome: "ABORTED (1 Sentry Issue)" } },
+      { id: 2, op: "gen_ai.chat", kind: "chat", name: "extract_ticket_entities", startMs: 4, durMs: 42.1, status: "ok", tokens: 515, inTok: 420, outTok: 95,
+        attrs: { "gen_ai.request.model": "gpt-4o-mini", "gen_ai.usage.input_tokens": 420, "gen_ai.usage.output_tokens": 95 },
+        payload: { output: { invoice_id: "INV-2026-0042", intent: "refund_duplicate" } } },
+      { id: 3, op: "gen_ai.execute_tool", kind: "tool-err", name: "lookup_invoice (#1)", startMs: 48, durMs: 8.4, status: "invalid_argument", tokens: 0,
+        attrs: { "gen_ai.tool.name": "lookup_invoice", "gen_ai.tool.input": '{"invoice_id":"INV-2026-0042","attempt":1}', "tool.error": "invalid invoice_id='INV-2026-0042'; expected integer" },
+        payload: { ok: false, error: "invalid invoice_id='INV-2026-0042'; expected integer" } },
+      { id: 4, op: "gen_ai.chat", kind: "chat", name: "retry_recovery_1", startMs: 58, durMs: 48.3, status: "ok", tokens: 910, inTok: 800, outTok: 110,
+        attrs: { "gen_ai.request.model": "gpt-4o-mini", "gen_ai.usage.input_tokens": 800, "gen_ai.usage.output_tokens": 110 },
+        payload: { action: "retry", invoice_id: "INV-2026-0042", attempt: 1 } },
+      { id: 5, op: "gen_ai.execute_tool", kind: "tool-err", name: "lookup_invoice (#2)", startMs: 108, durMs: 7.9, status: "invalid_argument", tokens: 0,
+        attrs: { "gen_ai.tool.name": "lookup_invoice", "gen_ai.tool.input": '{"invoice_id":"INV-2026-0042","attempt":2}', "tool.error": "invalid invoice_id='INV-2026-0042'; expected integer" },
+        payload: { ok: false, error: "invalid invoice_id='INV-2026-0042'; expected integer" } },
+      { id: 6, op: "gen_ai.chat", kind: "chat", name: "retry_recovery_2", startMs: 117, durMs: 49.6, status: "ok", tokens: 1090, inTok: 980, outTok: 110,
+        attrs: { "gen_ai.request.model": "gpt-4o-mini", "gen_ai.usage.input_tokens": 980, "gen_ai.usage.output_tokens": 110 },
+        payload: { action: "retry", invoice_id: "INV-2026-0042", attempt: 2 } },
+      { id: 7, op: "gen_ai.execute_tool", kind: "tool-err", name: "lookup_invoice (#3)", startMs: 168, durMs: 8.1, status: "invalid_argument", tokens: 0,
+        attrs: { "gen_ai.tool.name": "lookup_invoice", "gen_ai.tool.input": '{"invoice_id":"INV-2026-0042","attempt":3}', "tool.error": "invalid invoice_id='INV-2026-0042'; expected integer" },
+        payload: { ok: false, error: "invalid invoice_id='INV-2026-0042'; expected integer" } },
+      { id: 8, op: "gen_ai.chat", kind: "chat", name: "retry_recovery_3", startMs: 178, durMs: 46.8, status: "ok", tokens: 1270, inTok: 1160, outTok: 110,
+        attrs: { "gen_ai.request.model": "gpt-4o-mini", "gen_ai.usage.input_tokens": 1160, "gen_ai.usage.output_tokens": 110 },
+        payload: { action: "retry", invoice_id: "INV-2026-0042", attempt: 3 } },
+      { id: 9, op: "gen_ai.execute_tool", kind: "tool-err", name: "lookup_invoice (#4)", startMs: 226, durMs: 8.2, status: "invalid_argument", tokens: 0,
+        attrs: { "gen_ai.tool.name": "lookup_invoice", "gen_ai.tool.input": '{"invoice_id":"INV-2026-0042","attempt":4}', "tool.error": "invalid invoice_id='INV-2026-0042'; expected integer" },
+        payload: { ok: false, error: "invalid invoice_id='INV-2026-0042'; expected integer" } },
+      { id: 10, op: "gen_ai.chat", kind: "chat", name: "retry_recovery_4", startMs: 236, durMs: 49.5, status: "ok", tokens: 1450, inTok: 1340, outTok: 110,
+        attrs: { "gen_ai.request.model": "gpt-4o-mini", "gen_ai.usage.input_tokens": 1340, "gen_ai.usage.output_tokens": 110 },
+        payload: { action: "abort", reason: "4 consecutive tool failures; RuntimeError captured by Sentry" } }
+    ]
+  },
+  fixed: {
+    traceId: "26ddc2ed44954c158cb5ae3d7e254f75",
+    totalMs: 83.76,
+    status: "success",
+    issues: 0,
+    failedTools: 0,
+    totalTokens: 980,
+    cost: "$0.000237",
+    spans: [
+      { id: 1, op: "gen_ai.invoke_agent", kind: "agent", name: "billing-triage-agent", startMs: 0, durMs: 83.76, status: "ok", tokens: 0,
+        attrs: { "gen_ai.agent.name": "billing-triage-agent", "gen_ai.conversation.id": "conv-billing-0042", "agent.mode": "fixed" },
+        payload: { ticket: "Double charge on INV-2026-0042", outcome: "SUCCESS (0 Sentry Issues)" } },
+      { id: 2, op: "gen_ai.chat", kind: "chat", name: "extract_ticket_entities", startMs: 3, durMs: 34.2, status: "ok", tokens: 515, inTok: 420, outTok: 95,
+        attrs: { "gen_ai.request.model": "gpt-4o-mini", "gen_ai.usage.input_tokens": 420, "gen_ai.usage.output_tokens": 95 },
+        payload: { output: { invoice_id: "INV-2026-0042", intent: "refund_duplicate" } } },
+      { id: 3, op: "gen_ai.execute_tool", kind: "tool-ok", name: "lookup_invoice (normalized -> 42)", startMs: 39, durMs: 6.8, status: "ok", tokens: 0,
+        attrs: { "gen_ai.tool.name": "lookup_invoice", "gen_ai.tool.input": '{"invoice_id":"INV-2026-0042"}', "normalized_id": 42 },
+        payload: { ok: true, invoice: { id: 42, customer: "acme-corp", amount_cents: 19900, status: "duplicate_charge" } } },
+      { id: 4, op: "gen_ai.chat", kind: "chat", name: "draft_refund_resolution", startMs: 47, durMs: 35.9, status: "ok", tokens: 465, inTok: 380, outTok: 85,
+        attrs: { "gen_ai.request.model": "gpt-4o-mini", "gen_ai.usage.input_tokens": 380, "gen_ai.usage.output_tokens": 85 },
+        payload: { resolution: "Approved $199.00 refund for acme-corp (Invoice #42, duplicate charge confirmed)." } }
+    ]
+  }
+};
+
+let mode = "buggy";
+let currentStep = 10;
+let selectedId = 3;
+let playTimer = null;
+
+function setMode(next) {
+  stopPlay();
+  mode = next;
+  document.getElementById("btnBuggy").classList.toggle("active", mode === "buggy");
+  document.getElementById("btnFixed").classList.toggle("active", mode === "fixed");
+  document.getElementById("btnCompare").classList.toggle("active", mode === "compare");
+  const isCompare = mode === "compare";
+  document.getElementById("traceView").classList.toggle("hidden", isCompare);
+  document.getElementById("replayControls").classList.toggle("hidden", isCompare);
+  document.getElementById("compareView").classList.toggle("hidden", !isCompare);
+  if (!isCompare) {
+    const t = TRACES[mode];
+    currentStep = t.spans.length;
+    selectedId = mode === "buggy" ? 3 : 3;
+    const scrub = document.getElementById("scrubber");
+    scrub.max = t.spans.length;
+    scrub.value = currentStep;
+  }
+  render();
+}
+
+function setStep(n) {
+  const t = TRACES[mode];
+  currentStep = Math.max(1, Math.min(t.spans.length, n));
+  selectedId = currentStep;
+  document.getElementById("scrubber").value = currentStep;
+  render();
+}
+
+function stepBy(delta) {
+  stopPlay();
+  setStep(currentStep + delta);
+}
+
+function togglePlay() {
+  if (playTimer) { stopPlay(); return; }
+  const t = TRACES[mode];
+  if (currentStep >= t.spans.length) currentStep = 0;
+  document.getElementById("btnPlay").innerHTML = "&#9646;&#9646; Pause";
+  playTimer = setInterval(() => {
+    if (currentStep >= t.spans.length) { stopPlay(); return; }
+    setStep(currentStep + 1);
+  }, 650);
+}
+
+function stopPlay() {
+  if (playTimer) { clearInterval(playTimer); playTimer = null; }
+  document.getElementById("btnPlay").innerHTML = "&#9654; Replay";
+}
+
+function forkAndFix() {
+  setMode("fixed");
+  setStep(1);
+  togglePlay();
+}
+
+function render() {
+  const t = mode === "compare" ? TRACES.fixed : TRACES[mode];
+  const visibleSpans = mode === "compare" ? t.spans : t.spans.slice(0, currentStep);
+  const cumTokens = visibleSpans.reduce((acc, s) => acc + (s.tokens || 0), 0);
+  const cumFailed = visibleSpans.filter(s => s.kind === "tool-err").length;
+
+  document.getElementById("kpiRow").innerHTML = `
+    <div class="kpi">
+      <div class="kpi-label">Total Tokens</div>
+      <div class="kpi-val">${(mode === "compare" ? 980 : cumTokens).toLocaleString()}</div>
+      <div class="kpi-delta ${mode === "buggy" ? "bad" : "good"}">${mode === "buggy" ? "5,235 full run (4,255 wasted)" : "-81.3% vs buggy run"}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Root Duration</div>
+      <div class="kpi-val">${t.totalMs.toFixed(2)} ms</div>
+      <div class="kpi-delta ${mode === "buggy" ? "bad" : "good"}">${mode === "buggy" ? "4 retry loops" : "-70.7% latency"}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Failed Tool Calls</div>
+      <div class="kpi-val">${mode === "compare" ? 0 : cumFailed}</div>
+      <div class="kpi-delta ${cumFailed > 0 && mode === "buggy" ? "bad" : "good"}">${mode === "buggy" ? "invalid_argument loop" : "100% eliminated"}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Est. Cost (gpt-4o-mini)</div>
+      <div class="kpi-val">${t.cost}</div>
+      <div class="kpi-delta ${mode === "buggy" ? "bad" : "good"}">${mode === "buggy" ? "1 Sentry Issue" : "-76.9% cost · 0 Issues"}</div>
+    </div>
+  `;
+
+  if (mode === "compare") return;
+
+  document.getElementById("stepLabel").textContent = `Step ${currentStep} / ${t.spans.length}`;
+  document.getElementById("traceIdBadge").textContent = `Trace ID: ${t.traceId}`;
+  document.getElementById("forkBanner").classList.toggle("hidden", mode !== "buggy");
+
+  const wf = document.getElementById("waterfall");
+  wf.innerHTML = t.spans.map(s => {
+    const leftPct = (s.startMs / t.totalMs) * 100;
+    const widthPct = Math.max(2.5, (s.durMs / t.totalMs) * 100);
+    const future = s.id > currentStep ? "future" : "";
+    const sel = s.id === selectedId ? "selected" : "";
+    const opCls = s.kind === "agent" ? "op-agent" : s.kind === "chat" ? "op-chat" : s.kind === "tool-err" ? "op-tool-err" : "op-tool-ok";
+    return `
+      <div class="span-row ${sel} ${future}" onclick="selectedId=${s.id};render();">
+        <span class="step-num">${s.id}</span>
+        <span class="span-name"><span class="op-tag ${opCls}">${s.op.replace('gen_ai.','')}</span>${s.name}</span>
+        <div class="bar-track"><div class="bar-fill ${s.kind}" style="left:${leftPct}%;width:${widthPct}%;"></div></div>
+        <span class="dur">${s.durMs.toFixed(1)} ms</span>
+      </div>`;
+  }).join("");
+
+  const sp = t.spans.find(s => s.id === selectedId) || t.spans[0];
+  const pill = document.getElementById("spanStatusPill");
+  pill.textContent = sp.status;
+  pill.className = "pill " + (sp.status === "ok" ? "green" : "red");
+
+  const rows = Object.entries(sp.attrs).map(([k, v]) => `<tr><td>${k}</td><td>${String(v)}</td></tr>`).join("");
+  document.getElementById("inspector").innerHTML = `
+    <table class="attr-table">
+      <tr><td>span.op</td><td>${sp.op}</td></tr>
+      <tr><td>span.name</td><td>${sp.name}</td></tr>
+      <tr><td>duration</td><td>${sp.durMs.toFixed(2)} ms</td></tr>
+      ${rows}
+    </table>
+    <div style="font-size:12px;color:var(--muted);font-weight:600;">Checkpoint Payload</div>
+    <pre><code>${JSON.stringify(sp.payload, null, 2)}</code></pre>
+  `;
+
+  const chatSpans = t.spans.filter(s => s.kind === "chat");
+  const maxTok = 1500;
+  document.getElementById("tokenTotalLabel").textContent = `${cumTokens.toLocaleString()} / ${t.totalTokens.toLocaleString()} tokens`;
+  document.getElementById("tokenChart").innerHTML = chatSpans.map((s, idx) => {
+    const active = s.id <= currentStep;
+    const h = active ? Math.max(12, Math.round((s.tokens / maxTok) * 82)) : 4;
+    const color = mode === "buggy" && idx > 0 ? "var(--red)" : "var(--green)";
+    return `
+      <div class="t-col">
+        <div class="t-val">${active ? s.tokens : ""}</div>
+        <div class="t-bar" style="height:${h}px;background:${color};opacity:${active ? 1 : 0.25};"></div>
+        <div class="t-lbl">LLM #${idx + 1}</div>
+      </div>`;
+  }).join("");
+}
+
+render();
+</script>
+</body>
+</html>
